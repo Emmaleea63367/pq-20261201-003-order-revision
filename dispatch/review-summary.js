@@ -3,6 +3,7 @@ import { requireZone } from '../core/roles.js';
 import { checkPermit } from './permit.js';
 import { verifyReceipt } from './receipts.js';
 import { stationTrust } from '../terminal/profiles.js';
+import { activeIntentOrNull,intentSnapshot,pendingIntent } from './intent.js';
 
 export function explainReconciliation(store,actor,at,input) {
   shape(input,['order']);
@@ -17,6 +18,8 @@ export function explainReconciliation(store,actor,at,input) {
       LEFT JOIN receipts AS t ON t.reservation=r.id
     WHERE r.order_id=? ORDER BY r.reserved_at,r.id
   `,work.id);
+  const current=activeIntentOrNull(store,work.id);
+  const currentRevision=current?.revision??work.intent_revision;
   const outcomes=attempts.map(row=>{
     const permit=row.permit?checkPermit(store.identity.public,JSON.parse(row.permit)):null;
     const receipt=row.receipt?verifyReceipt(row.station_public,JSON.parse(row.receipt)):null;
@@ -28,19 +31,30 @@ export function explainReconciliation(store,actor,at,input) {
     const followUp=row.state==='review'||row.state==='observed'||(row.state==='dispatched'&&row.expires<=at);
     return {
       reservation:row.id,station:row.station,state:row.state,result,held,followUp,
+      intent:row.intent_revision,staleIntent:row.intent_revision!==currentRevision,
       issuedAt:permit?.issued??null,expires:row.expires,revokedAt:row.revoked_at??null,
       occurredAt:receipt?.occurredAt??null,receivedAt:row.received_at??null,
       reviewedAt:row.reviewed_at??null,review:row.review_reason??null,reviewedBy:row.reviewed_by??null,
     };
   });
-  const active=attempts.find(row=>row.state!=='released'&&!(row.state==='held'&&row.expires<=at));
-  const counted=outcomes.filter(row=>row.state==='completed').length;
-  const pending=active&&['dispatched','observed','review'].includes(active.state);
-  const status=counted?'completed':pending?'in-progress':work.closed_at!==null?'closed':
+  const active=attempts.find(row=>row.state==='held'&&at<row.expires||
+    ['dispatched','observed','review'].includes(row.state));
+  const counted=outcomes.filter(row=>row.state==='completed'&&row.intent===currentRevision).length;
+  const staleUnresolved=outcomes.filter(row=>row.staleIntent&&row.state!=='released'&&row.state!=='completed').length;
+  const acknowledged=store.get('SELECT reservation FROM acknowledgements WHERE order_id=? AND intent_revision=?',
+    work.id,currentRevision);
+  const satisfied=counted>0||Boolean(acknowledged);
+  const pending=Boolean(active)&&(staleUnresolved>0||['dispatched','observed','review'].includes(active.state));
+  const status=satisfied?'completed':pending?'in-progress':work.closed_at!==null?'closed':
     at>=work.due?'expired':active?'in-progress':work.confirmed_at===null?'unconfirmed':'unassigned';
   const mayReallocate=status==='unassigned';
   const unresolved=outcomes.filter(row=>row.followUp||row.result==='unknown'&&row.state==='dispatched');
-  return {id:work.id,zone:work.zone,status,mayReallocate,unresolved:unresolved.length,outcomes};
+  return {
+    id:work.id,zone:work.zone,status,mayReallocate,unresolved:unresolved.length,
+    currentIntent:intentSnapshot(current),pendingIntent:intentSnapshot(pendingIntent(store,work.id)),
+    acknowledged:acknowledged?.reservation??null,
+    staleUnresolved,outcomes,
+  };
 }
 
 export function zoneAssurance(store,actor,at,input) {

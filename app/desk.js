@@ -6,6 +6,7 @@ import { audit,checkpoint } from '../assurance/journal.js';
 import { installProfile } from '../terminal/profiles.js';
 import { enrollStation,registerObservation } from '../terminal/evidence.js';
 import { openOrder,confirmOrder } from '../dispatch/orders.js';
+import { acknowledgeIntent,confirmIntent,intentHistory,intentStatus,proposeIntent,rejectIntent,withdrawIntent } from '../dispatch/intent.js';
 import { allocationOptions,reserve,cancelHeld } from '../dispatch/reservations.js';
 import { issuePermit } from '../dispatch/permit.js';
 import { recordReceipt,reconcileReceipt } from '../dispatch/receipts.js';
@@ -62,6 +63,13 @@ const cmds=Object.freeze(Object.assign(Object.create(null),{
   'clear-isolation':mutate(['security'],clearIsolation),
   'open-order':mutate(['dispatcher'],openOrder),
   'confirm-order':mutate(['inspector'],confirmOrder),
+  'propose-intent':mutate(['dispatcher','inspector'],proposeIntent),
+  'confirm-intent':mutate(['inspector'],confirmIntent),
+  'reject-intent':mutate(['inspector'],rejectIntent),
+  'withdraw-intent':mutate(['dispatcher','inspector'],withdrawIntent),
+  'acknowledge-intent':mutate(['inspector'],acknowledgeIntent),
+  'intent-status':inquire(all,intentStatus),
+  'intent-history':inquire(all,intentHistory),
   'close-order':mutate(['dispatcher'],closeOrder),
   'allocate':inquire(regional,allocationOptions),
   'permit-status':inquire(all,permitStatus),

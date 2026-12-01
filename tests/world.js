@@ -28,6 +28,7 @@ export function setup(t) {
   const owners=[
     ['dispatch','operations','dispatcher','north'],
     ['check','oversight','inspector','north'],
+    ['check-peer','oversight','inspector','north'],
     ['check-next','oversight-two','inspector','north'],
     ['same','operations','inspector','north'],
     ['southern','south-operator','dispatcher','south'],

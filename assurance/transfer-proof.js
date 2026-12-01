@@ -20,7 +20,7 @@ export function exportCompletion(store,actor,at,input) {
     station.id,row.counter),'许可来源观测');
   const payload={
     version:1,desk:store.identity.name,station:station.id,reservation:row.id,work:row.order_id,zone:station.zone,
-    state:row.state,exportedAt:at,reviewedAt:handled.reviewed_at,review:handled.review_reason,
+    intent:row.intent_revision,state:row.state,exportedAt:at,reviewedAt:handled.reviewed_at,review:handled.review_reason,
     evidence:source.digest,permit:JSON.parse(permit.signed),receipt:JSON.parse(handled.signed),
   };
   verifyCompletionContents(payload,store.identity.public,station.public);
@@ -28,17 +28,19 @@ export function exportCompletion(store,actor,at,input) {
 }
 
 function verifyCompletionContents(p,deskKey,stationKey) {
-  shape(p,['version','desk','station','reservation','zone','work','state','exportedAt','reviewedAt','review',
+  shape(p,['version','desk','station','reservation','zone','work','intent','state','exportedAt','reviewedAt','review',
     'evidence','permit','receipt']);
   ensure(p.version===1,'FORMAT','完结凭证版本不支持');
   for (const field of ['desk','station','reservation','zone','work']) code(p[field],field);
+  integer(p.intent,'意向版次',1);
   integer(p.reviewedAt,'复核结束');
   integer(p.exportedAt,'导出时间',p.reviewedAt);
   digest(p.evidence,'原观测摘要');
   const permit=checkPermit(deskKey,p.permit);
   const receipt=verifyReceipt(stationKey,p.receipt);
   ensure(p.desk===permit.desk&&p.station===permit.station&&p.reservation===permit.reservation&&
-    p.work===permit.work&&p.zone===permit.zone&&p.evidence===permit.observation,'INTEGRITY','完结凭证与调度许可不一致');
+    p.work===permit.work&&p.zone===permit.zone&&p.evidence===permit.observation&&p.intent===permit.intent,
+  'INTEGRITY','完结凭证与调度许可不一致');
   ensure(receipt.station===p.station&&receipt.reservation===p.reservation&&receipt.permit===checksum(p.permit)&&
     receipt.occurredAt>=permit.issued&&receipt.occurredAt<=p.reviewedAt&&receipt.counter>=permit.counter,
   'INTEGRITY','已复核回执与真实许可不一致');
@@ -49,8 +51,8 @@ function verifyCompletionContents(p,deskKey,stationKey) {
     ensure(p.state==='released'&&p.review==='release-unused','INTEGRITY','未用许可的完结状态不符');
   }
   return {
-    reservation:p.reservation,work:p.work,station:p.station,zone:p.zone,state:p.state,
-    occurredAt:receipt.occurredAt,reviewedAt:p.reviewedAt,document:receipt.document,
+    reservation:p.reservation,work:p.work,station:p.station,zone:p.zone,intent:p.intent,
+    state:p.state,occurredAt:receipt.occurredAt,reviewedAt:p.reviewedAt,document:receipt.document,
   };
 }
 

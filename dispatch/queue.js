@@ -8,7 +8,7 @@ const phases=['closed','completed','await-inspection','needs-review','await-term
 function rowsForZone(store,zone,at,after,limit,phase) {
   return store.all(`
     WITH line AS (
-      SELECT o.id,o.zone,o.product,o.quantity,o.purpose,o.due,o.confirmed_at,o.closed_at,
+      SELECT o.id,o.zone,o.intent_revision AS intent,i.product,i.quantity,i.purpose,o.due,o.confirmed_at,o.closed_at,
         r.id AS reservation,r.station,r.expires,r.reason,
         CASE
           WHEN r.state='completed' THEN 'completed'
@@ -22,7 +22,11 @@ function rowsForZone(store,zone,at,after,limit,phase) {
           WHEN r.state='held' AND r.expires>? THEN 'await-dispatch'
           ELSE 'await-reservation'
         END AS phase
-      FROM orders AS o LEFT JOIN reservations AS r ON r.order_id=o.id AND r.state<>'released'
+      FROM orders AS o JOIN intents AS i ON i.order_id=o.id AND i.revision=o.intent_revision
+      LEFT JOIN reservations AS r ON r.id=(
+        SELECT id FROM reservations WHERE order_id=o.id
+        ORDER BY intent_revision=o.intent_revision DESC, state='released', reserved_at DESC, id DESC LIMIT 1
+      )
       WHERE o.zone=? AND o.id>?
     )
     SELECT * FROM line WHERE (? IS NULL OR phase=?) ORDER BY id LIMIT ?
@@ -76,7 +80,7 @@ export function stationAssignments(store,actor,at,input) {
   const after=input.after===undefined?'':code(input.after);
   const limit=integer(input.limit??30,'预约数量',1,100);
   const rows=store.all(
-    `SELECT r.id,r.order_id,r.units,r.state,r.reason,r.expires,p.revoked_at,t.outcome,t.reviewed_at
+    `SELECT r.id,r.order_id,r.intent_revision,r.units,r.state,r.reason,r.expires,p.revoked_at,t.outcome,t.reviewed_at
       FROM reservations AS r LEFT JOIN permits AS p ON r.id=p.reservation
       LEFT JOIN receipts AS t ON r.id=t.reservation WHERE r.station=? AND r.id>? ORDER BY r.id LIMIT ?`,
     station.id,after,limit+1,

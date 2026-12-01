@@ -1,4 +1,4 @@
-export const sourceFormat=1;
+export const sourceFormat=2;
 
 export const tables=`
 CREATE TABLE installation (
@@ -88,12 +88,34 @@ CREATE TABLE orders (
   opened_by TEXT NOT NULL REFERENCES operators(id),
   confirmed_at INTEGER,
   confirmed_by TEXT REFERENCES operators(id),
+  intent_revision INTEGER NOT NULL,
   closed_at INTEGER
 ) STRICT;
+
+CREATE TABLE intents (
+  order_id TEXT NOT NULL REFERENCES orders(id),
+  revision INTEGER NOT NULL,
+  product TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK(quantity>0),
+  purpose TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  proposed_by TEXT NOT NULL REFERENCES operators(id),
+  proposed_at INTEGER NOT NULL,
+  confirmed_by TEXT REFERENCES operators(id),
+  confirmed_at INTEGER,
+  withdrawn_at INTEGER,
+  superseded_at INTEGER,
+  decision_reason TEXT,
+  PRIMARY KEY(order_id,revision)
+) STRICT;
+
+CREATE UNIQUE INDEX intent_active ON intents(order_id)
+  WHERE confirmed_at IS NOT NULL AND withdrawn_at IS NULL AND superseded_at IS NULL;
 
 CREATE TABLE reservations (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES orders(id),
+  intent_revision INTEGER NOT NULL,
   station TEXT NOT NULL REFERENCES stations(id),
   profile TEXT NOT NULL,
   profile_revision INTEGER NOT NULL,
@@ -104,21 +126,35 @@ CREATE TABLE reservations (
   state TEXT NOT NULL CHECK(state IN ('held','dispatched','observed','review','released','completed')),
   reason TEXT,
   changed_at INTEGER NOT NULL,
+  FOREIGN KEY(order_id,intent_revision) REFERENCES intents(order_id,revision),
   FOREIGN KEY(profile,profile_revision) REFERENCES profiles(id,revision),
   FOREIGN KEY(station,counter) REFERENCES observations(station,counter)
 ) STRICT;
 
-CREATE UNIQUE INDEX order_active_reservation ON reservations(order_id)
-  WHERE state IN ('held','dispatched','observed','review','completed');
+CREATE INDEX order_reservations ON reservations(order_id,state);
+CREATE UNIQUE INDEX order_pending_reservation ON reservations(order_id)
+  WHERE state IN ('held','dispatched','observed','review');
 CREATE INDEX station_reservations ON reservations(station,state,expires);
 
 CREATE TABLE permits (
   reservation TEXT PRIMARY KEY REFERENCES reservations(id),
+  intent_revision INTEGER NOT NULL,
   digest TEXT NOT NULL,
   signed TEXT NOT NULL,
   issued_at INTEGER NOT NULL,
   revoked_at INTEGER,
   revocation_reason TEXT
+) STRICT;
+
+CREATE TABLE acknowledgements (
+  order_id TEXT NOT NULL,
+  intent_revision INTEGER NOT NULL,
+  reservation TEXT NOT NULL UNIQUE REFERENCES reservations(id),
+  acknowledged_by TEXT NOT NULL REFERENCES operators(id),
+  acknowledged_at INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  PRIMARY KEY(order_id,intent_revision),
+  FOREIGN KEY(order_id,intent_revision) REFERENCES intents(order_id,revision)
 ) STRICT;
 
 CREATE TABLE receipts (

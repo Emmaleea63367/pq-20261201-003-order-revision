@@ -25,11 +25,16 @@ export function closeOrder(store,person,at,input) {
   const work=order(store,input.order);
   requireZone(person,work.zone);
   ensure(work.closed_at===null,'STATE','工单已经关闭');
-  const active=store.get("SELECT * FROM reservations WHERE order_id=? AND state<>'released'",work.id);
-  const result=active?revokeOne(store,person,at,active,'order-closed'):null;
+  const active=store.all(
+    "SELECT * FROM reservations WHERE order_id=? AND state IN ('held','dispatched','observed') ORDER BY id",work.id,
+  );
+  const affected=active.map(row=>({id:row.id,state:revokeOne(store,person,at,row,'order-closed')}));
   store.change('UPDATE orders SET closed_at=? WHERE id=?',at,work.id);
-  event(store,person,at,'close-order',work.id,{reservation:active?.id??null,state:result});
-  return {id:work.id,closedAt:at,reservation:active?.id??null,state:result};
+  event(store,person,at,'close-order',work.id,{reservations:affected});
+  return {
+    id:work.id,closedAt:at,
+    reservation:affected[0]?.id??null,state:affected[0]?.state??null,affected,
+  };
 }
 
 export function sweep(store,person,at,input) {

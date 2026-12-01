@@ -26,6 +26,7 @@ function setup() {
   const operators=[
     {id:'dispatch',organization:'reserve-ops',role:'dispatcher',zone:scenario.zone},
     {id:'inspect',organization:'assurance',role:'inspector',zone:scenario.zone},
+    {id:'chair',organization:'assurance-review',role:'inspector',zone:scenario.zone},
     {id:'audit',organization:'record-review',role:'auditor'},
   ];
   for (const operator of operators) run('security','add-operator',operator);
@@ -110,9 +111,31 @@ try {
     desk:identity.name,station:'reserve'});
   assert.equal(proof.state,'completed');
   assert.equal(run('dispatch','explain-reconciliation',{order:'reserve-request'}).outcomes.length,2);
+  // Change the intent: the dispatcher proposes a narrower purpose, an
+  // independent reviewer confirms it, and the already delivered old permit is
+  // not rewritten.  Because the old diesel delivery covers the narrower need,
+  // it needs a separate acknowledgement rather than a second promise.
+  run('dispatch','propose-intent',{
+    order:'reserve-request',product:scenario.order.product,quantity:2,purpose:scenario.order.purpose,
+    reason:'scope-narrowed',
+  });
+  const intent=run('chair','confirm-intent',{order:'reserve-request'});
+  assert.equal(intent.revision,2);
+  const status=run('dispatch','intent-status',{order:'reserve-request'});
+  assert.equal(status.action,'acknowledge-earlier-delivery');
+  const acknowledged=run('chair','acknowledge-intent',{
+    order:'reserve-request',reservation:'on-reserve',reason:'same-need-already-delivered',
+  });
+  assert.equal(acknowledged.acknowledged.reservation,'on-reserve');
+  assert.equal(acknowledged.acknowledged.revision,2);
+  const oldProof=verifyCompletion({signed,deskKey:identity.public,
+    stationKey:terminals.get('reserve').identity.public,desk:identity.name,station:'reserve'});
+  assert.deepEqual(oldProof,proof);
+  assert.equal(oldProof.intent,1);
   const observed=auditProof(identity);
   console.log(JSON.stringify({
-    status:'验收通过',first:'unused-verified',backup:proof.station,document:proof.document,auditEntries:observed,
+    status:'验收通过',first:'unused-verified',backup:proof.station,document:proof.document,
+    intentChange:'acknowledged-old-delivery',auditEntries:observed,
   },null,2));
 } finally {
   for (const terminal of terminals.values()) terminal.close();

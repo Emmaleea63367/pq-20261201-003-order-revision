@@ -3,7 +3,8 @@ import { checkStamp,checksum,stamp } from '../core/proof.js';
 import { requireZone } from '../core/roles.js';
 import { event } from '../assurance/journal.js';
 import { getStation,profileRevision,stationTrust } from '../terminal/profiles.js';
-import { availableOrder } from './orders.js';
+import { availableOrder,order } from './orders.js';
+import { intentRevision,products,purposes } from './intent.js';
 import { reservation,transition } from './reservations.js';
 
 export const permitDomain='reserve-desk/permit/v1';
@@ -11,14 +12,15 @@ export const permitDomain='reserve-desk/permit/v1';
 export function checkPermit(publicKey,signed) {
   shape(signed,['payload','signature']);
   const p=checkStamp(permitDomain,signed,publicKey);
-  shape(p,['desk','reservation','work','station','zone','boot','counter','profile','revision','observation',
+  shape(p,['desk','reservation','work','intent','station','zone','boot','counter','profile','revision','observation',
     'product','quantity','purpose','issued','expires']);
   for (const key of ['desk','reservation','work','station','zone','boot','profile']) code(p[key],key);
+  integer(p.intent,'意向版次',1);
   integer(p.counter,'取证序号',1);
   integer(p.revision,'配置版次',1);
   digest(p.observation,'终端证据');
-  choice(p.product,['diesel-demo','gasoline-demo','blend-demo'],'模拟品类');
-  choice(p.purpose,['regular','reserve','exercise'],'演练用途');
+  choice(p.product,products,'模拟品类');
+  choice(p.purpose,purposes,'演练用途');
   integer(p.quantity,'数量',1,10_000);
   ordered(p.issued,p.expires,'许可');
   return p;
@@ -46,21 +48,26 @@ export function issuePermit(store,actor,at,input) {
   requireZone(actor,station.zone);
   const work=availableOrder(store,row.order_id,at);
   ensure(row.state==='held'&&at<row.expires,'STATE','预约已下发或超时');
+  ensure(row.intent_revision===work.intent_revision,'STATE','预约依据的意向已被取代');
+  const intent=intentRevision(store,work.id,row.intent_revision);
+  ensure(intent.confirmed_at!==null&&intent.withdrawn_at===null&&intent.superseded_at===null,
+    'STATE','预约依据的意向未获核准或已失效');
   const observation=matchingTrust(store,row,station,at);
   const profile=profileRevision(store,row.profile,row.profile_revision);
   const until=Math.min(row.expires,work.due,observation.sensed_at+profile.max_age);
   ensure(until>at,'TIME','许可没有可用期间');
   const permit=stamp(permitDomain,{
     desk:store.identity.name,
-    reservation:row.id,work:work.id,station:station.id,zone:station.zone,
+    reservation:row.id,work:work.id,intent:intent.revision,station:station.id,zone:station.zone,
     boot:observation.boot,counter:row.counter,profile:row.profile,revision:row.profile_revision,
-    observation:observation.digest,product:work.product,quantity:work.quantity,purpose:work.purpose,
+    observation:observation.digest,product:intent.product,quantity:intent.quantity,purpose:intent.purpose,
     issued:at,expires:until,
   },store.keys.signing);
-  store.change('INSERT INTO permits(reservation,digest,signed,issued_at) VALUES(?,?,?,?)',
-    row.id,checksum(permit),canonical(permit),at);
+  store.change('INSERT INTO permits(reservation,intent_revision,digest,signed,issued_at) VALUES(?,?,?,?,?)',
+    row.id,intent.revision,checksum(permit),canonical(permit),at);
   transition(store,actor,at,row,'dispatched','permit-issued');
-  event(store,actor,at,'issue-permit',row.id,{station:station.id,digest:checksum(permit),until});
+  event(store,actor,at,'issue-permit',row.id,
+    {station:station.id,intent:intent.revision,digest:checksum(permit),until});
   return permit;
 }
 
@@ -74,6 +81,8 @@ export function currentPermit(store,id,at) {
   ensure(data.reservation===id&&data.station===station.id&&savedPermit.digest===checksum(signed),
     'INTEGRITY','许可索引与正文不符');
   ensure(within(at,data.issued,data.expires),'TIME','许可不在可执行时段');
+  ensure(data.intent===row.intent_revision,'STATE','许可与预约意向不一致');
+  ensure(data.intent===order(store,row.order_id).intent_revision,'DENIED','许可依据的意向已被取代');
   availableOrder(store,row.order_id,at);
   matchingTrust(store,row,station,at);
   return {signed,data,station};

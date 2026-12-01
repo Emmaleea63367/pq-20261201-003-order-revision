@@ -13,18 +13,19 @@ export function stopReviewerOrders(store,person,at,reviewer) {
   let cancelled=0;
   let alreadyDone=0;
   for (const item of orders) {
-    const result=store.get(
-      "SELECT * FROM reservations WHERE order_id=? AND state<>'released'",
+    const results=store.all(
+      "SELECT * FROM reservations WHERE order_id=? AND state IN ('held','dispatched','observed') ORDER BY id",
       item.id,
     );
-    if (!result) continue;
-    if (result.state==='completed') {
-      alreadyDone++;
+    if (!results.length) {
+      if (store.get("SELECT 1 FROM reservations WHERE order_id=? AND state='completed'",item.id)) alreadyDone++;
       continue;
     }
-    const state=revokeOne(store,person,at,result,'reviewer-disabled');
-    if (state==='released') cancelled++;
-    if (state==='review') awaiting++;
+    for (const result of results) {
+      const state=revokeOne(store,person,at,result,'reviewer-disabled');
+      if (state==='released') cancelled++;
+      if (state==='review') awaiting++;
+    }
   }
   return {affectedOrders:orders.length,awaiting,cancelled,alreadyDone};
 }

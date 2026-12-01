@@ -24,7 +24,13 @@ export function permitStatus(store,person,at,input) {
     if (!within(at,payload.issued,payload.expires)) reasons.push('outside-permit-window');
     if (payload.revision!==trust.profile.revision) reasons.push('profile-changed');
     if (trust.observation?.boot!==payload.boot) reasons.push('boot-changed');
+    if (payload.intent!==row.intent_revision||payload.intent!==work.intent_revision) reasons.push('intent-superseded');
   }
+  const current=store.get(
+    `SELECT * FROM intents WHERE order_id=? AND revision=? AND confirmed_at IS NOT NULL
+      AND withdrawn_at IS NULL AND superseded_at IS NULL`,work.id,work.intent_revision,
+  );
+  if (!current) reasons.push('intent-unconfirmed');
   if (row.state!=='dispatched') reasons.push('not-dispatched');
   if (!trust.trusted) reasons.push(...trust.reasons);
   if (work.closed_at!==null) reasons.push('order-closed');
@@ -35,8 +41,10 @@ export function permitStatus(store,person,at,input) {
   } else reasons.push('requires-inspection');
   const receipt=store.get('SELECT outcome,reviewed_at FROM receipts WHERE reservation=?',row.id);
   return {
-    id:row.id,state:row.state,eligible:reasons.length===0,reasons:[...new Set(reasons)],
-    permit:permit?{digest:permit.digest,issuedAt:permit.issued_at,expires:payload.expires,counter:payload.counter}:null,
+    id:row.id,state:row.state,intent:row.intent_revision,
+    eligible:reasons.length===0,reasons:[...new Set(reasons)],
+    permit:permit?{digest:permit.digest,issuedAt:permit.issued_at,expires:payload.expires,
+      counter:payload.counter,intent:payload.intent}:null,
     resolution:receipt?{outcome:receipt.outcome,reviewedAt:receipt.reviewed_at}:null,
   };
 }

@@ -5,6 +5,7 @@ import { getStation, latestObservation, publicTrust, stationTrust } from '../ter
 import { verifyObservation } from '../terminal/evidence.js';
 import { reservation, occupied } from '../dispatch/reservations.js';
 import { checkPermit } from '../dispatch/permit.js';
+import { deliverySatisfies } from '../dispatch/intent-policy.js';
 import { verifyReceipt } from '../dispatch/receipts.js';
 import { verifyJournal } from './journal.js';
 
@@ -47,14 +48,17 @@ export function traceReservation(store,person,_at,input) {
   const station=getStation(store,row.station);
   requireZone(person,station.zone);
   const permit=store.get(
-    'SELECT digest,issued_at,revoked_at,revocation_reason FROM permits WHERE reservation=?',row.id,
+    'SELECT digest,issued_at,revoked_at,revocation_reason,intent_revision FROM permits WHERE reservation=?',row.id,
   );
   const receipt=store.get(
     'SELECT station_counter,outcome,digest,occurred_at,received_at,reviewed_at,review_reason FROM receipts WHERE reservation=?',
     row.id,
   );
   const current=latestObservation(store,station.id);
-  return {reservation:row,permit:permit??null,receipt:receipt??null,currentCounter:current?.counter??null};
+  return {
+    reservation:row,permit:permit??null,receipt:receipt??null,currentCounter:current?.counter??null,
+    intentStale:row.intent_revision!==store.get('SELECT intent_revision FROM orders WHERE id=?',row.order_id)?.intent_revision,
+  };
 }
 
 function observationCheck(store,row) {
@@ -78,11 +82,14 @@ function reservationCheck(store,row) {
   const p=checkPermit(store.identity.public,signed);
   const source=required(store.get('SELECT * FROM observations WHERE station=? AND counter=?',row.station,row.counter),'原始证据');
   const work=required(store.get('SELECT * FROM orders WHERE id=?',row.order_id),'工单');
-  ensure(permit.digest===checksum(signed)&&p.issued===permit.issued_at&&p.reservation===row.id&&
+  const intent=required(store.get('SELECT * FROM intents WHERE order_id=? AND revision=?',
+    row.order_id,row.intent_revision),'预约意向');
+  ensure(permit.digest===checksum(signed)&&permit.issued_at===p.issued&&p.reservation===row.id&&
     p.work===row.order_id&&p.station===row.station&&p.counter===row.counter&&p.profile===row.profile&&
-    p.revision===row.profile_revision&&p.observation===source.digest&&p.quantity===work.quantity&&p.quantity===row.units&&
-    p.product===work.product&&p.zone===work.zone&&p.purpose===work.purpose,
-  'INTEGRITY','许可未对应原始工单和站点证据');
+    p.revision===row.profile_revision&&p.observation===source.digest&&p.quantity===intent.quantity&&
+    p.quantity===row.units&&p.product===intent.product&&p.zone===work.zone&&p.purpose===intent.purpose&&
+    permit.intent_revision===row.intent_revision&&p.intent===row.intent_revision,
+  'INTEGRITY','许可未对应原始工单意向和站点证据');
   if (!receipt) {
     ensure(['dispatched','review'].includes(row.state),'INTEGRITY','结果状态缺少独立回执');
     return;
@@ -101,6 +108,17 @@ function reservationCheck(store,row) {
     'INTEGRITY','复核决定与实际出件不符');
   } else {
     ensure(['observed','review'].includes(row.state),'INTEGRITY','未复核结果状态不符');
+  }
+  const ack=store.get('SELECT * FROM acknowledgements WHERE order_id=? AND reservation=?',row.order_id,row.id);
+  if (ack) {
+    const current=required(store.get('SELECT * FROM intents WHERE order_id=? AND revision=?',
+      row.order_id,ack.intent_revision),'承认意向');
+    ensure(current.confirmed_at!==null&&current.withdrawn_at===null&&current.superseded_at===null&&
+      row.state==='completed'&&row.intent_revision<ack.intent_revision&&
+      ack.acknowledged_at>=receipt.reviewed_at&&
+      deliverySatisfies(current,{product:p.product,purpose:p.purpose,quantity:p.quantity})&&
+      receipt.outcome==='produced',
+    'INTEGRITY','旧交付承认与真实凭单或意向不符');
   }
 }
 

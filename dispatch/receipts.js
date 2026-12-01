@@ -85,5 +85,8 @@ export function reconcileReceipt(store,person,at,input) {
   store.change('UPDATE receipts SET reviewed_by=?,review_reason=?,reviewed_at=? WHERE reservation=?',
     person.id,wanted,at,row.id);
   transition(store,person,at,row,wanted==='release-unused'?'released':'completed',wanted);
-  return {id:row.id,state:reservation(store,row.id).state,decision:wanted};
+  return {
+    id:row.id,state:reservation(store,row.id).state,decision:wanted,intent:row.intent_revision,
+    staleIntent:row.intent_revision!==work.intent_revision,
+  };
 }
